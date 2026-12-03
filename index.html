@@ -47,11 +47,14 @@
       color: var(--text); text-decoration: none; font-size: .85rem;
     }
     .nav-link:hover { border-color: var(--accent); color: var(--accent); }
+    .header-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: .55rem; }
+    .view-control { display: flex; align-items: center; gap: .35rem; color: var(--muted); font-size: .78rem; }
+    .view-control select { padding: .42rem .5rem; border: 1px solid var(--line); border-radius: .4rem; background: var(--card); color: var(--text); font: inherit; }
 
     main { max-width: 1800px; margin: 0 auto; padding: 1.25rem 2rem 3rem; }
     #gallery {
       display: grid;
-      grid-template-columns: repeat(6, minmax(0, 1fr));
+      grid-template-columns: repeat(var(--gallery-columns, 6), minmax(0, 1fr));
       gap: .8rem;
       align-items: start;
     }
@@ -86,6 +89,9 @@
       opacity: 0; transition: opacity .2s ease;
     }
     .tile:hover::after { opacity: 1; }
+    body[data-layout="grid"] .gallery-column { display: contents; }
+    body[data-layout="grid"] .tile { aspect-ratio: 1 / 1; }
+    body[data-layout="grid"] .tile img { height: 100%; object-fit: cover; }
     .star {
       position: absolute; z-index: 2; top: .45rem; left: .45rem;
       width: 2rem; height: 2rem; padding: 0;
@@ -111,12 +117,11 @@
     }
     @keyframes spin { to { transform: rotate(360deg); } }
 
-    @media (max-width: 1050px) { #gallery { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
     @media (max-width: 650px) {
       header, main { padding-left: 1rem; padding-right: 1rem; }
       header { padding-top: 1.35rem; align-items: flex-start; flex-direction: column; }
       header p { text-align: left; }
-      #gallery { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .55rem; }
+      #gallery { gap: .55rem; }
       .gallery-column { gap: .55rem; }
     }
   </style>
@@ -127,7 +132,22 @@
       <h1>Random Imgur Grid</h1>
       <p>Five random characters per image · keep scrolling</p>
     </div>
-    <a class="nav-link" href="favorites.html">Favorites <span id="favorite-count"></span></a>
+    <div class="header-actions">
+      <label class="view-control" for="image-size">Size
+        <select id="image-size">
+          <option value="small">Small</option>
+          <option value="medium">Medium</option>
+          <option value="large">Large</option>
+        </select>
+      </label>
+      <label class="view-control" for="layout">View
+        <select id="layout">
+          <option value="waterfall">Waterfall</option>
+          <option value="grid">Grid</option>
+        </select>
+      </label>
+      <a class="nav-link" href="favorites.html">Favorites <span id="favorite-count"></span></a>
+    </div>
   </header>
   <main>
     <section id="gallery" aria-label="Random Imgur images"></section>
@@ -138,13 +158,33 @@
     const gallery = document.querySelector('#gallery');
     const loader = document.querySelector('#loader');
     const favoriteCount = document.querySelector('#favorite-count');
+    const imageSizeControl = document.querySelector('#image-size');
+    const layoutControl = document.querySelector('#layout');
     const characters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
     const bookmarkStorageKey = 'random-imgur-grid-bookmarks-v1';
+    const viewStorageKey = 'random-imgur-grid-view-v1';
     const usedIds = new Set();
     let bookmarks = readBookmarks();
     let isLoading = false;
     let masonryColumns = [];
     let masonryColumnCount = 0;
+    let gridAppendIndex = 0;
+
+    function readViewSettings() {
+      try { return JSON.parse(localStorage.getItem(viewStorageKey) || '{}'); }
+      catch { return {}; }
+    }
+    const viewSettings = readViewSettings();
+    let imageSize = ['small', 'medium', 'large'].includes(viewSettings.imageSize) ? viewSettings.imageSize : 'medium';
+    let layout = ['waterfall', 'grid'].includes(viewSettings.layout) ? viewSettings.layout : 'waterfall';
+
+    function applyViewSettings() {
+      imageSizeControl.value = imageSize;
+      layoutControl.value = layout;
+      document.body.dataset.layout = layout;
+      try { localStorage.setItem(viewStorageKey, JSON.stringify({ imageSize, layout })); } catch {}
+      setUpMasonry(true);
+    }
 
     function readBookmarks() {
       try {
@@ -227,21 +267,26 @@
     }
 
     function desiredColumnCount() {
-      if (window.innerWidth <= 650) return 2;
-      if (window.innerWidth <= 1050) return 4;
-      return 6;
+      const base = window.innerWidth <= 650 ? 2 : window.innerWidth <= 1050 ? 4 : 6;
+      const adjustment = imageSize === 'small' ? 2 : imageSize === 'large' ? -2 : 0;
+      return Math.max(2, base + adjustment);
     }
 
     function appendTile(tile) {
+      if (layout === 'grid') {
+        masonryColumns[gridAppendIndex % masonryColumns.length].append(tile);
+        gridAppendIndex += 1;
+        return;
+      }
       const shortestColumn = masonryColumns.reduce((shortest, column) =>
         column.scrollHeight < shortest.scrollHeight ? column : shortest
       );
       shortestColumn.append(tile);
     }
 
-    function setUpMasonry() {
+    function setUpMasonry(force = false) {
       const nextCount = desiredColumnCount();
-      if (nextCount === masonryColumnCount) return;
+      if (!force && nextCount === masonryColumnCount) return;
       const existingTiles = [...gallery.querySelectorAll('.tile')];
       masonryColumns = Array.from({ length: nextCount }, () => {
         const column = document.createElement('div');
@@ -249,6 +294,8 @@
         return column;
       });
       masonryColumnCount = nextCount;
+      gridAppendIndex = 0;
+      gallery.style.setProperty('--gallery-columns', nextCount);
       gallery.replaceChildren(...masonryColumns);
       existingTiles.forEach(appendTile);
     }
@@ -345,12 +392,20 @@
       if (entry.isIntersecting) addBatch();
     }, { rootMargin: '900px 0px' });
 
-    setUpMasonry();
+    applyViewSettings();
     window.addEventListener('resize', () => {
       setUpMasonry();
       loadWhenShortestColumnIsNear();
     });
     window.addEventListener('scroll', loadWhenShortestColumnIsNear, { passive: true });
+    imageSizeControl.addEventListener('change', () => {
+      imageSize = imageSizeControl.value;
+      applyViewSettings();
+    });
+    layoutControl.addEventListener('change', () => {
+      layout = layoutControl.value;
+      applyViewSettings();
+    });
     refreshBookmarkCount();
     addBatch();
     observer.observe(loader);

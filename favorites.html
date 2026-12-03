@@ -29,19 +29,21 @@
     .url-import textarea { display: block; width: 100%; min-height: 6.25rem; resize: vertical; padding: .6rem; border: 1px solid var(--line); border-radius: .4rem; background: var(--card); color: var(--text); font: .82rem ui-monospace, SFMono-Regular, Menlo, monospace; }
     .url-import-footer { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-top: .6rem; }
     .url-import-footer p { margin: 0; color: var(--muted); font-size: .75rem; }
-    #favorites { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1rem; align-items: start; }
+    #favorites { display: grid; grid-template-columns: repeat(var(--favorite-columns, 4), minmax(0, 1fr)); gap: 1rem; align-items: start; }
     .favorite-column { display: flex; flex-direction: column; gap: 1rem; }
     .tile { position: relative; display: block; width: 100%; overflow: hidden; background: var(--card); border: 1px solid var(--line); border-radius: .65rem; }
     .image-link { display: block; color: inherit; }
     .tile img { width: 100%; height: auto; display: block; transition: transform .25s ease; }
     .tile:hover img { transform: scale(1.035); }
+    body[data-layout="grid"] .favorite-column { display: contents; }
+    body[data-layout="grid"] .tile { aspect-ratio: 1 / 1; }
+    body[data-layout="grid"] .tile img { height: 100%; object-fit: cover; }
     .star { position: absolute; z-index: 2; top: .55rem; left: .55rem; width: 2.15rem; height: 2.15rem; padding: 0; border: 1px solid #ffd45c; border-radius: 50%; background: #ffd45c; color: #261d00; cursor: pointer; font-size: 1rem; line-height: 1; }
     .star:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     #empty { margin: 4rem auto; max-width: 26rem; text-align: center; color: var(--muted); }
     #empty h2 { margin: 0 0 .5rem; color: var(--text); font-size: 1.15rem; }
     #empty p { margin: 0; line-height: 1.55; }
-    @media (max-width: 1050px) { #favorites { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-    @media (max-width: 650px) { header, main { padding-left: 1rem; padding-right: 1rem; } header { padding-top: 1.35rem; align-items: flex-start; flex-direction: column; } #favorites { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .55rem; } .favorite-column { gap: .55rem; } }
+    @media (max-width: 650px) { header, main { padding-left: 1rem; padding-right: 1rem; } header { padding-top: 1.35rem; align-items: flex-start; flex-direction: column; } #favorites { gap: .55rem; } .favorite-column { gap: .55rem; } }
   </style>
 </head>
 <body>
@@ -61,6 +63,19 @@
             <option value="alphabetical">Alphabetical (Imgur URL)</option>
             <option value="newest-upload">Newest upload date</option>
             <option value="oldest-upload">Oldest upload date</option>
+          </select>
+        </label>
+        <label class="sort-control" for="image-size">Size
+          <select id="image-size">
+            <option value="small">Small</option>
+            <option value="medium">Medium</option>
+            <option value="large">Large</option>
+          </select>
+        </label>
+        <label class="sort-control" for="layout">View
+          <select id="layout">
+            <option value="waterfall">Waterfall</option>
+            <option value="grid">Grid</option>
           </select>
         </label>
         <button id="export" class="action-button" type="button">Export</button>
@@ -85,6 +100,8 @@
     const favorites = document.querySelector('#favorites');
     const empty = document.querySelector('#empty');
     const sort = document.querySelector('#sort');
+    const imageSizeControl = document.querySelector('#image-size');
+    const layoutControl = document.querySelector('#layout');
     const exportButton = document.querySelector('#export');
     const importFile = document.querySelector('#import-file');
     const importStatus = document.querySelector('#import-status');
@@ -92,9 +109,26 @@
     const urlImport = document.querySelector('#url-import');
     const urlList = document.querySelector('#url-list');
     const storageKey = 'random-imgur-grid-bookmarks-v1';
+    const viewStorageKey = 'random-imgur-grid-view-v1';
     let saved = readSaved();
     let columns = [];
     let renderVersion = 0;
+    let gridAppendIndex = 0;
+
+    function readViewSettings() {
+      try { return JSON.parse(localStorage.getItem(viewStorageKey) || '{}'); }
+      catch { return {}; }
+    }
+    const viewSettings = readViewSettings();
+    let imageSize = ['small', 'medium', 'large'].includes(viewSettings.imageSize) ? viewSettings.imageSize : 'medium';
+    let layout = ['waterfall', 'grid'].includes(viewSettings.layout) ? viewSettings.layout : 'waterfall';
+
+    function applyViewSettings() {
+      imageSizeControl.value = imageSize;
+      layoutControl.value = layout;
+      document.body.dataset.layout = layout;
+      try { localStorage.setItem(viewStorageKey, JSON.stringify({ imageSize, layout })); } catch {}
+    }
 
     function readSaved() {
       try {
@@ -109,16 +143,27 @@
     }
     function save() { localStorage.setItem(storageKey, JSON.stringify(saved)); }
     function showStatus(message) { importStatus.textContent = message; }
-    function columnCount() { return window.innerWidth <= 650 ? 2 : window.innerWidth <= 1050 ? 3 : 4; }
-    function setUpColumns() {
+    function columnCount() {
+      const base = window.innerWidth <= 650 ? 2 : window.innerWidth <= 1050 ? 3 : 4;
+      const adjustment = imageSize === 'small' ? 2 : imageSize === 'large' ? -1 : 0;
+      return Math.max(2, base + adjustment);
+    }
+    function setUpColumns(force = false) {
       const count = columnCount();
-      if (columns.length === count) return;
+      if (!force && columns.length === count) return;
       const tiles = [...favorites.querySelectorAll('.tile')];
       columns = Array.from({ length: count }, () => { const column = document.createElement('div'); column.className = 'favorite-column'; return column; });
+      gridAppendIndex = 0;
+      favorites.style.setProperty('--favorite-columns', count);
       favorites.replaceChildren(...columns);
       tiles.forEach(appendTile);
     }
     function appendTile(tile) {
+      if (layout === 'grid') {
+        columns[gridAppendIndex % columns.length].append(tile);
+        gridAppendIndex += 1;
+        return;
+      }
       columns.reduce((shortest, column) => column.scrollHeight < shortest.scrollHeight ? column : shortest).append(tile);
     }
     function isPlaceholder(image) { return (image.naturalWidth === 161 && image.naturalHeight === 81) || (image.naturalWidth === 1 && image.naturalHeight === 1); }
@@ -278,6 +323,16 @@
     }
     window.addEventListener('resize', setUpColumns);
     sort.addEventListener('change', render);
+    imageSizeControl.addEventListener('change', () => {
+      imageSize = imageSizeControl.value;
+      applyViewSettings();
+      render();
+    });
+    layoutControl.addEventListener('change', () => {
+      layout = layoutControl.value;
+      applyViewSettings();
+      render();
+    });
     exportButton.addEventListener('click', exportFavorites);
     importFile.addEventListener('change', () => importFavorites(importFile.files?.[0]));
     showUrlImport.addEventListener('click', () => {
@@ -290,6 +345,7 @@
       event.preventDefault();
       if (importUrls(urlList.value)) urlList.value = '';
     });
+    applyViewSettings();
     render();
   </script>
 </body>
