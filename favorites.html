@@ -23,6 +23,12 @@
     .action-button:hover { border-color: var(--accent); color: var(--accent); }
     #import-file { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; opacity: 0; }
     #import-status { min-height: 1.2rem; margin: 0 0 .75rem; color: var(--muted); font-size: .8rem; }
+    .url-import { margin: 0 0 1rem; padding: .9rem; border: 1px solid var(--line); border-radius: .55rem; background: rgba(255,255,255,.018); }
+    .url-import[hidden] { display: none; }
+    .url-import label { display: block; margin-bottom: .45rem; font-size: .85rem; }
+    .url-import textarea { display: block; width: 100%; min-height: 6.25rem; resize: vertical; padding: .6rem; border: 1px solid var(--line); border-radius: .4rem; background: var(--card); color: var(--text); font: .82rem ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .url-import-footer { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-top: .6rem; }
+    .url-import-footer p { margin: 0; color: var(--muted); font-size: .75rem; }
     #favorites { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1rem; align-items: start; }
     .favorite-column { display: flex; flex-direction: column; gap: 1rem; }
     .tile { position: relative; display: block; width: 100%; overflow: hidden; background: var(--card); border: 1px solid var(--line); border-radius: .65rem; }
@@ -60,9 +66,18 @@
         <button id="export" class="action-button" type="button">Export</button>
         <label class="action-button" for="import-file">Import</label>
         <input id="import-file" type="file" accept="application/json,.json" />
+        <button id="show-url-import" class="action-button" type="button" aria-expanded="false" aria-controls="url-import">Import URLs</button>
       </div>
     </div>
     <p id="import-status" aria-live="polite"></p>
+    <form id="url-import" class="url-import" hidden>
+      <label for="url-list">Imgur JPG URLs (one per line)</label>
+      <textarea id="url-list" placeholder="https://i.imgur.com/XXXXX.jpg"></textarea>
+      <div class="url-import-footer">
+        <p>Only <code>https://i.imgur.com/…​.jpg</code> links are added.</p>
+        <button class="action-button" type="submit">Add URLs</button>
+      </div>
+    </form>
     <section id="favorites" aria-label="Favorite images"></section>
     <div id="empty"><h2>No favorites yet</h2><p>Star images from the explore page to save them here.</p></div>
   </main>
@@ -73,6 +88,9 @@
     const exportButton = document.querySelector('#export');
     const importFile = document.querySelector('#import-file');
     const importStatus = document.querySelector('#import-status');
+    const showUrlImport = document.querySelector('#show-url-import');
+    const urlImport = document.querySelector('#url-import');
+    const urlList = document.querySelector('#url-list');
     const storageKey = 'random-imgur-grid-bookmarks-v1';
     let saved = readSaved();
     let columns = [];
@@ -200,6 +218,32 @@
         importFile.value = '';
       }
     }
+    function bookmarkFromUrl(value, position) {
+      try {
+        const parsed = new URL(value);
+        const filename = parsed.pathname.split('/').pop() || '';
+        const id = filename.replace(/\.jpg$/i, '');
+        return normalizeImported({ id, url: parsed.href, favoritedAt: Date.now() - position }, position);
+      } catch { return null; }
+    }
+    function importUrls(text) {
+      const existingUrls = new Set(saved.map(item => item.url));
+      const newFavorites = [];
+      text.split(/\r?\n/).map(value => value.trim()).filter(Boolean).forEach((value, index) => {
+        const item = bookmarkFromUrl(value, index);
+        if (item && !existingUrls.has(item.url)) {
+          existingUrls.add(item.url);
+          newFavorites.push(item);
+        }
+      });
+      if (newFavorites.length) {
+        saved = [...newFavorites, ...saved];
+        save();
+        render();
+      }
+      showStatus(newFavorites.length ? `Added ${newFavorites.length} URL${newFavorites.length === 1 ? '' : 's'} to Favorites.` : 'No new valid Imgur JPG URLs found.');
+      return newFavorites.length;
+    }
     function sortedSaved() {
       const result = saved.slice();
       if (sort.value === 'alphabetical') return result.sort((a, b) => a.url.localeCompare(b.url));
@@ -236,6 +280,16 @@
     sort.addEventListener('change', render);
     exportButton.addEventListener('click', exportFavorites);
     importFile.addEventListener('change', () => importFavorites(importFile.files?.[0]));
+    showUrlImport.addEventListener('click', () => {
+      const open = urlImport.hidden;
+      urlImport.hidden = !open;
+      showUrlImport.setAttribute('aria-expanded', String(open));
+      if (open) urlList.focus();
+    });
+    urlImport.addEventListener('submit', (event) => {
+      event.preventDefault();
+      if (importUrls(urlList.value)) urlList.value = '';
+    });
     render();
   </script>
 </body>
