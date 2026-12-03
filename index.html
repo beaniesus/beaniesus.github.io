@@ -253,6 +253,12 @@
       existingTiles.forEach(appendTile);
     }
 
+    function loadWhenShortestColumnIsNear() {
+      if (isLoading || !masonryColumns.length) return;
+      const shortestBottom = Math.min(...masonryColumns.map(column => column.getBoundingClientRect().bottom));
+      if (shortestBottom <= window.innerHeight + 900) addBatch();
+    }
+
     function randomId() {
       let id;
       do {
@@ -316,6 +322,7 @@
         requestAnimationFrame(() => {
           observer.unobserve(loader);
           observer.observe(loader);
+          loadWhenShortestColumnIsNear();
         });
       };
 
@@ -339,7 +346,11 @@
     }, { rootMargin: '900px 0px' });
 
     setUpMasonry();
-    window.addEventListener('resize', setUpMasonry);
+    window.addEventListener('resize', () => {
+      setUpMasonry();
+      loadWhenShortestColumnIsNear();
+    });
+    window.addEventListener('scroll', loadWhenShortestColumnIsNear, { passive: true });
     refreshBookmarkCount();
     addBatch();
     observer.observe(loader);
