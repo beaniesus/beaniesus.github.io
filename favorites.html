@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Favorites · Random Imgur Grid</title>
+  <style>
+    :root { color-scheme: dark; --page: #0f1115; --card: #1a1d24; --line: rgba(255,255,255,.09); --text: #f4f5f7; --muted: #9da3af; --accent: #79c6ff; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-width: 320px; background: var(--page); color: var(--text); font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; max-width: 1800px; margin: 0 auto; padding: 2.25rem 2rem 1.4rem; border-bottom: 1px solid var(--line); }
+    h1 { margin: 0; font-size: clamp(1.35rem, 2.4vw, 2rem); letter-spacing: -.045em; }
+    header p { margin: .35rem 0 0; color: var(--muted); font-size: .875rem; }
+    .nav-link { flex: 0 0 auto; padding: .5rem .75rem; border: 1px solid var(--line); border-radius: .45rem; color: var(--text); text-decoration: none; font-size: .85rem; }
+    .nav-link:hover { border-color: var(--accent); color: var(--accent); }
+    main { max-width: 1800px; margin: 0 auto; padding: 1.25rem 2rem 3rem; }
+    .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 1rem; }
+    .toolbar h2 { margin: 0; font-size: 1rem; }
+    .sort-control { display: flex; align-items: center; gap: .5rem; color: var(--muted); font-size: .84rem; }
+    select { padding: .42rem .6rem; border: 1px solid var(--line); border-radius: .4rem; background: var(--card); color: var(--text); font: inherit; }
+    .toolbar-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: .55rem; }
+    .action-button { padding: .42rem .65rem; border: 1px solid var(--line); border-radius: .4rem; background: var(--card); color: var(--text); cursor: pointer; font: inherit; font-size: .84rem; }
+    .action-button:hover { border-color: var(--accent); color: var(--accent); }
+    #import-file { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; opacity: 0; }
+    #import-status { min-height: 1.2rem; margin: 0 0 .75rem; color: var(--muted); font-size: .8rem; }
+    #favorites { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1rem; align-items: start; }
+    .favorite-column { display: flex; flex-direction: column; gap: 1rem; }
+    .tile { position: relative; display: block; width: 100%; overflow: hidden; background: var(--card); border: 1px solid var(--line); border-radius: .65rem; }
+    .image-link { display: block; color: inherit; }
+    .tile img { width: 100%; height: auto; display: block; transition: transform .25s ease; }
+    .tile:hover img { transform: scale(1.035); }
+    .star { position: absolute; z-index: 2; top: .55rem; left: .55rem; width: 2.15rem; height: 2.15rem; padding: 0; border: 1px solid #ffd45c; border-radius: 50%; background: #ffd45c; color: #261d00; cursor: pointer; font-size: 1rem; line-height: 1; }
+    .star:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    #empty { margin: 4rem auto; max-width: 26rem; text-align: center; color: var(--muted); }
+    #empty h2 { margin: 0 0 .5rem; color: var(--text); font-size: 1.15rem; }
+    #empty p { margin: 0; line-height: 1.55; }
+    @media (max-width: 1050px) { #favorites { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+    @media (max-width: 650px) { header, main { padding-left: 1rem; padding-right: 1rem; } header { padding-top: 1.35rem; align-items: flex-start; flex-direction: column; } #favorites { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .55rem; } .favorite-column { gap: .55rem; } }
+  </style>
+</head>
+<body>
+  <header>
+    <div><h1>Favorites</h1><p>Saved in this browser</p></div>
+    <a class="nav-link" href="index.html">← Explore images</a>
+  </header>
+  <main>
+    <div class="toolbar">
+      <h2>Saved images</h2>
+      <div class="toolbar-actions">
+        <label class="sort-control" for="sort">Sort by
+          <select id="sort">
+            <option value="recent">Recently favorited</option>
+            <option value="oldest-favorited">Oldest favorited</option>
+            <option value="random">Random</option>
+            <option value="alphabetical">Alphabetical (Imgur URL)</option>
+            <option value="newest-upload">Newest upload date</option>
+            <option value="oldest-upload">Oldest upload date</option>
+          </select>
+        </label>
+        <button id="export" class="action-button" type="button">Export</button>
+        <label class="action-button" for="import-file">Import</label>
+        <input id="import-file" type="file" accept="application/json,.json" />
+      </div>
+    </div>
+    <p id="import-status" aria-live="polite"></p>
+    <section id="favorites" aria-label="Favorite images"></section>
+    <div id="empty"><h2>No favorites yet</h2><p>Star images from the explore page to save them here.</p></div>
+  </main>
+  <script>
+    const favorites = document.querySelector('#favorites');
+    const empty = document.querySelector('#empty');
+    const sort = document.querySelector('#sort');
+    const exportButton = document.querySelector('#export');
+    const importFile = document.querySelector('#import-file');
+    const importStatus = document.querySelector('#import-status');
+    const storageKey = 'random-imgur-grid-bookmarks-v1';
+    let saved = readSaved();
+    let columns = [];
+    let renderVersion = 0;
+
+    function readSaved() {
+      try {
+        const value = JSON.parse(localStorage.getItem(storageKey) || '[]');
+        return Array.isArray(value) ? value
+          .filter(item => item?.id && item?.url)
+          .map((item, index) => ({
+            ...item,
+            favoritedAt: Number.isFinite(item.favoritedAt) ? item.favoritedAt : Date.now() - (value.length - index) * 1000
+          })) : [];
+      } catch { return []; }
+    }
+    function save() { localStorage.setItem(storageKey, JSON.stringify(saved)); }
+    function showStatus(message) { importStatus.textContent = message; }
+    function columnCount() { return window.innerWidth <= 650 ? 2 : window.innerWidth <= 1050 ? 3 : 4; }
+    function setUpColumns() {
+      const count = columnCount();
+      if (columns.length === count) return;
+      const tiles = [...favorites.querySelectorAll('.tile')];
+      columns = Array.from({ length: count }, () => { const column = document.createElement('div'); column.className = 'favorite-column'; return column; });
+      favorites.replaceChildren(...columns);
+      tiles.forEach(appendTile);
+    }
+    function appendTile(tile) {
+      columns.reduce((shortest, column) => column.scrollHeight < shortest.scrollHeight ? column : shortest).append(tile);
+    }
+    function isPlaceholder(image) { return (image.naturalWidth === 161 && image.naturalHeight === 81) || (image.naturalWidth === 1 && image.naturalHeight === 1); }
+
+    async function cacheUploadDate(url) {
+      const item = saved.find(bookmark => bookmark.url === url);
+      if (!item || item.uploadDateChecked) return false;
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 2500);
+      try {
+        const response = await fetch(url, { method: 'HEAD', signal: controller.signal });
+        const timestamp = Date.parse(response.headers.get('last-modified') || '');
+        item.uploadDateChecked = true;
+        if (Number.isFinite(timestamp)) {
+          item.uploadedAt = timestamp;
+          save();
+          return true;
+        }
+      } catch {
+        // Imgur does not always expose this header; leave that item unsorted.
+      } finally {
+        clearTimeout(timeout);
+      }
+      item.uploadDateChecked = true;
+      save();
+      return false;
+    }
+    function makeTile(id, url, image) {
+      const tile = document.createElement('article');
+      tile.className = 'tile';
+      const link = document.createElement('a');
+      link.className = 'image-link'; link.href = url; link.target = '_blank'; link.rel = 'noopener';
+      link.setAttribute('aria-label', `Open image ${id} in a new tab`);
+      image.alt = `Imgur image ${id}`; link.append(image);
+      const star = document.createElement('button');
+      star.className = 'star'; star.type = 'button'; star.textContent = '★'; star.setAttribute('aria-label', 'Remove bookmark'); star.title = 'Remove bookmark';
+      star.addEventListener('click', () => { saved = saved.filter(item => item.url !== url); save(); render(); });
+      tile.append(link, star);
+      return tile;
+    }
+    function loadFavorite(id, url, version) {
+      const image = new Image();
+      image.loading = 'eager';
+      image.onload = () => {
+        if (version === renderVersion && !isPlaceholder(image) && saved.some(item => item.url === url)) {
+          appendTile(makeTile(id, url, image));
+          cacheUploadDate(url).then(didFindDate => {
+            if (didFindDate && (sort.value === 'newest-upload' || sort.value === 'oldest-upload')) render();
+          });
+        }
+      };
+      image.src = url;
+    }
+    function updateEmpty() { empty.hidden = saved.length > 0; }
+    function exportFavorites() {
+      const data = JSON.stringify({ format: 'random-imgur-grid-favorites', version: 1, favorites: saved }, null, 2);
+      const url = URL.createObjectURL(new Blob([data], { type: 'application/json' }));
+      const download = document.createElement('a');
+      download.href = url;
+      download.download = 'random-imgur-grid-favorites.json';
+      download.click();
+      URL.revokeObjectURL(url);
+      showStatus(`Exported ${saved.length} favorite${saved.length === 1 ? '' : 's'}.`);
+    }
+    function normalizeImported(item, position) {
+      if (!item || typeof item.url !== 'string' || typeof item.id !== 'string') return null;
+      try {
+        const url = new URL(item.url);
+        if (url.protocol !== 'https:' || url.hostname !== 'i.imgur.com' || !url.pathname.endsWith('.jpg')) return null;
+        return {
+          id: item.id,
+          url: url.href,
+          favoritedAt: Number.isFinite(item.favoritedAt) ? item.favoritedAt : Date.now() - position,
+          ...(Number.isFinite(item.uploadedAt) ? { uploadedAt: item.uploadedAt } : {}),
+          ...(item.uploadDateChecked ? { uploadDateChecked: true } : {})
+        };
+      } catch { return null; }
+    }
+    async function importFavorites(file) {
+      if (!file) return;
+      try {
+        const imported = JSON.parse(await file.text());
+        const entries = Array.isArray(imported) ? imported : imported?.favorites;
+        if (!Array.isArray(entries)) throw new Error('That file does not contain a favorites list.');
+        const existingUrls = new Set(saved.map(item => item.url));
+        const newFavorites = entries
+          .map(normalizeImported)
+          .filter(item => item && !existingUrls.has(item.url));
+        newFavorites.forEach(item => existingUrls.add(item.url));
+        saved = [...newFavorites, ...saved];
+        save();
+        render();
+        showStatus(newFavorites.length ? `Imported ${newFavorites.length} new favorite${newFavorites.length === 1 ? '' : 's'}.` : 'No new favorites found in that file.');
+      } catch (error) {
+        showStatus(error instanceof Error ? error.message : 'Could not import that file.');
+      } finally {
+        importFile.value = '';
+      }
+    }
+    function sortedSaved() {
+      const result = saved.slice();
+      if (sort.value === 'alphabetical') return result.sort((a, b) => a.url.localeCompare(b.url));
+      if (sort.value === 'oldest-favorited') return result.sort((a, b) => a.favoritedAt - b.favoritedAt);
+      if (sort.value === 'newest-upload' || sort.value === 'oldest-upload') {
+        const direction = sort.value === 'newest-upload' ? -1 : 1;
+        return result.sort((a, b) => {
+          const aDate = Number.isFinite(a.uploadedAt) ? a.uploadedAt : null;
+          const bDate = Number.isFinite(b.uploadedAt) ? b.uploadedAt : null;
+          if (aDate === null && bDate === null) return 0;
+          if (aDate === null) return 1;
+          if (bDate === null) return -1;
+          return direction * (aDate - bDate);
+        });
+      }
+      if (sort.value === 'random') {
+        for (let index = result.length - 1; index > 0; index--) {
+          const other = Math.floor(Math.random() * (index + 1));
+          [result[index], result[other]] = [result[other], result[index]];
+        }
+      }
+      return result;
+    }
+    function render() {
+      renderVersion += 1;
+      columns = [];
+      favorites.replaceChildren();
+      setUpColumns();
+      updateEmpty();
+      const version = renderVersion;
+      sortedSaved().forEach(({ id, url }) => loadFavorite(id, url, version));
+    }
+    window.addEventListener('resize', setUpColumns);
+    sort.addEventListener('change', render);
+    exportButton.addEventListener('click', exportFavorites);
+    importFile.addEventListener('change', () => importFavorites(importFile.files?.[0]));
+    render();
+  </script>
+</body>
+</html>
